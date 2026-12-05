@@ -61,6 +61,8 @@ void emitClientNotice(const std::string& message) {
 
 bool proxyModeNeedsUrl(RawProxyMode mode) {
   return mode == RawProxyMode::RAWPROXYMODE_HTTP ||
+         mode == RawProxyMode::RAWPROXYMODE_HTTPS ||
+         mode == RawProxyMode::RAWPROXYMODE_SOCKS4 ||
          mode == RawProxyMode::RAWPROXYMODE_SOCKS5 ||
          mode == RawProxyMode::RAWPROXYMODE_SOCKS5_HOSTNAME;
 }
@@ -197,6 +199,8 @@ void ClientConfig::rebuildCaches() {
 
 long ClientConfig::curlHttpVersion() const {
   switch (raw_.httpVersion) {
+    case RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP10_ONLY:
+      return CURL_HTTP_VERSION_1_0;
     case RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP11_ONLY:
       return CURL_HTTP_VERSION_1_1;
     case RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP2:
@@ -327,7 +331,8 @@ EngineError ClientConfig::applyTo(CURL* easy) const {
   // preference. Every multiplex-capable preference (auto, http2*, http3*) keeps
   // it; only `http11Only` drops it. This also gives the burst A/B a clean lever:
   // `http11Only` vs `auto` on the same h1 origin isolates the wait's cost.
-  if (raw_.httpVersion != RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP11_ONLY) {
+  if (raw_.httpVersion != RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP10_ONLY &&
+      raw_.httpVersion != RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP11_ONLY) {
     curl_easy_setopt(easy, CURLOPT_PIPEWAIT, 1L);
   }
 
@@ -410,11 +415,17 @@ EngineError ClientConfig::applyTo(CURL* easy) const {
       curl_easy_setopt(easy, CURLOPT_PROXY, "");
       break;
     case RawProxyMode::RAWPROXYMODE_HTTP:
+    case RawProxyMode::RAWPROXYMODE_HTTPS:
+    case RawProxyMode::RAWPROXYMODE_SOCKS4:
     case RawProxyMode::RAWPROXYMODE_SOCKS5:
     case RawProxyMode::RAWPROXYMODE_SOCKS5_HOSTNAME: {
       curl_easy_setopt(easy, CURLOPT_PROXY, proxy.url.c_str());
       long type = CURLPROXY_HTTP;
-      if (proxy.mode == RawProxyMode::RAWPROXYMODE_SOCKS5) {
+      if (proxy.mode == RawProxyMode::RAWPROXYMODE_HTTPS) {
+        type = CURLPROXY_HTTPS;
+      } else if (proxy.mode == RawProxyMode::RAWPROXYMODE_SOCKS4) {
+        type = CURLPROXY_SOCKS4;
+      } else if (proxy.mode == RawProxyMode::RAWPROXYMODE_SOCKS5) {
         type = CURLPROXY_SOCKS5;
       } else if (proxy.mode == RawProxyMode::RAWPROXYMODE_SOCKS5_HOSTNAME) {
         // Resolve the target host at the proxy — the whole point of using a
@@ -429,7 +440,10 @@ EngineError ClientConfig::applyTo(CURL* easy) const {
       break;
     }
   }
-  if (!proxy.noProxyHosts.empty()) {
+  if (proxyModeNeedsUrl(proxy.mode)) {
+    // An explicitly configured proxy applies to every host. An empty
+    // `CURLOPT_NOPROXY` clears the `NO_PROXY` environment list, which would
+    // otherwise silently bypass the proxy for loopback and intranet names.
     curl_easy_setopt(easy, CURLOPT_NOPROXY, proxy.noProxyHosts.c_str());
   }
 

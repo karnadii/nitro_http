@@ -1,3 +1,24 @@
+## Vendor: Tale Haven (unreleased)
+
+Fork-specific additions used by `packages/flutter/network_nitro`. See
+`VENDOR.md` for the full list and the upstream-sync checklist.
+
+### Added
+
+* `RequestOptions.resolvedHosts` — per-transfer `CURLOPT_RESOLVE` entries, so a
+  caller can apply its own resolver and address policy without one client per
+  origin.
+* `RequestOptions.decodeContent` — leave `Content-Encoding`/`Content-Length`
+  and the encoded body intact for a caller-owned decompression cap.
+* `HttpVersionPref.http10Only` — pin HTTP/1.0.
+* `ProxySettings.https` — TLS to the proxy, `CONNECT` to the target.
+* `ProxySettings.socks4` — SOCKS4 proxies.
+
+### Fixed
+
+* An explicitly configured proxy no longer loses to a `NO_PROXY` environment
+  entry: an empty `CURLOPT_NOPROXY` is set for manual proxies.
+
 ## 0.8.1
 
 ### Fixed

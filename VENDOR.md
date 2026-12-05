@@ -1,0 +1,45 @@
+# Vendor patches for Tale Haven
+
+This is `karnadii/nitro_http`, a fork of
+[`Shreemanarjun/nitro_http`](https://github.com/Shreemanarjun/nitro_http), used
+by [`packages/flutter/network_nitro`](../packages/flutter/network_nitro) through
+a path dependency. Branch: `vendor/tale-haven`.
+
+Upstream is consumed as-is except for the patches below. Re-apply or rebase them
+on every upstream sync, then rebuild the Flutter Linux app and run the
+conformance gate:
+
+```sh
+cd packages/flutter/http_benchmark
+flutter build linux --release
+./build/linux/x64/release/bundle/http_benchmark --conformance --only=nitro
+```
+
+## Patches
+
+| Area            | Change                                                                                                                                                                                                                       | Files                                                                                                                               |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Per-request DNS | `RawRequestOptions.resolvedHosts` and `RequestOptions.resolvedHosts`, applied as `CURLOPT_RESOLVE` on the transfer's easy handle. Lets the caller resolve, filter with an address policy, and still reuse one pooled client. | `lib/src/nitro_http.native.dart`, `lib/src/api/request.dart`, `lib/src/internal/raw_mapping.dart`, `src/engine/RequestTask.{h,cpp}` |
+| Encoded body    | `RawRequestOptions.decodeContent` and `RequestOptions.decodeContent`; `beginContentDecoding` becomes a no-op when false. Lets the shared observer cap a decompression bomb before inflation.                                 | same as above, plus `src/engine/RequestTask.cpp`                                                                                    |
+| HTTP/1.0        | `RawHttpVersionPref.http10Only` and `HttpVersionPref.http10Only`, mapped to `CURL_HTTP_VERSION_1_0`; `PIPEWAIT` stays off for it.                                                                                            | native spec, `api/settings.dart`, `internal/raw_mapping.dart`, `src/engine/ClientConfig.cpp`                                        |
+| HTTPS proxy     | `RawProxyMode.https`, `ProxyKind.https`, `ProxySettings.https`, mapped to `CURLPROXY_HTTPS`.                                                                                                                                 | native spec, `api/settings.dart`, `internal/raw_mapping.dart`, `src/engine/ClientConfig.cpp`                                        |
+| SOCKS4          | `RawProxyMode.socks4`, `ProxyKind.socks4`, `ProxySettings.socks4`, mapped to `CURLPROXY_SOCKS4`.                                                                                                                             | same as HTTPS proxy                                                                                                                 |
+| Explicit proxy  | An explicit proxy sets `CURLOPT_NOPROXY` even when the list is empty, so `NO_PROXY` in the environment cannot silently bypass it for loopback.                                                                               | `src/engine/ClientConfig.cpp`                                                                                                       |
+
+Regenerate the bridge after editing the native spec:
+
+```sh
+flutter pub get
+dart run build_runner build
+```
+
+`pubspec.yaml` pins `nitro_generator` to the version that generated the
+committed bridge (0.9.1), so a regeneration does not rewrite every generated
+file with a generator upgrade.
+
+## Native build
+
+The package downloads/builds libcurl on the first Flutter build. The adapter
+sets `enableCompression: false` and decodes gzip/deflate in Dart for observed
+requests; buffered requests let the engine decode. The connection pool is raised
+by the adapter through `PoolSettings`, not here.

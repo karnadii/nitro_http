@@ -50,6 +50,7 @@ enum RawMethod { get, head, post, put, delete, patch, options, trace, custom }
 @HybridEnum()
 enum RawHttpVersionPref {
   auto,
+  http10Only,
   http11Only,
   http2,
   http2Only,
@@ -97,7 +98,7 @@ enum RawErrorKind {
 }
 
 @HybridEnum()
-enum RawProxyMode { system, none, http, socks5, socks5Hostname }
+enum RawProxyMode { system, none, http, https, socks4, socks5, socks5Hostname }
 
 @HybridEnum()
 enum RawCacheMode { normal, noStore, bypass, onlyIfCached, refresh }
@@ -375,11 +376,26 @@ class RawRequestOptions {
   final bool reportProgress;
   final bool wantTimings;
 
+  /// Decode `Content-Encoding` in the engine. `false` passes the encoded bytes
+  /// through and leaves `Content-Encoding`/`Content-Length` on the response,
+  /// which is what a caller needs when it wants to cap decoded size itself.
+  final bool decodeContent;
+
   /// `-1` = unknown, forcing `Transfer-Encoding: chunked`.
   final int uploadContentLength;
 
   /// Per-request SPKI pin overriding the client's. `''` = client default.
   final String pinnedSpkiOverride;
+
+  /// Per-request `CURLOPT_RESOLVE` entries, in `host:port:ip1,ip2` form.
+  ///
+  /// This is how a caller applies a DNS answer it resolved itself (and
+  /// filtered with an address policy) without giving each origin its own
+  /// client. libcurl keeps the connection cache keyed by host and port, so
+  /// entries added here let a pooled connection be reused while every new
+  /// connection dials one of the supplied addresses. Empty inherits the
+  /// client's static overrides.
+  final List<String> resolvedHosts;
 
   /// Binds this transfer to a native cancellation token. `0` = none.
   ///
@@ -397,8 +413,10 @@ class RawRequestOptions {
     this.cacheMode = RawCacheMode.normal,
     this.reportProgress = false,
     this.wantTimings = false,
+    this.decodeContent = true,
     this.uploadContentLength = -1,
     this.pinnedSpkiOverride = '',
+    this.resolvedHosts = const <String>[],
     this.cancelTokenId = 0,
   });
 }
@@ -868,7 +886,10 @@ abstract class NitroHttpNative extends HybridObject {
   /// the plain path it measured 9–12 % *slower* than it (serial and burst,
   /// 0.7.9, `coalescer_ab_test`), so it was removed.
   @nitroNativeAsync
-  Future<RawResponse> sendBuffered(RawRequest request, @zeroCopy Uint8List body);
+  Future<RawResponse> sendBuffered(
+    RawRequest request,
+    @zeroCopy Uint8List body,
+  );
 
   @nitroNativeAsync
   Future<RawResponseHead> startStreamed(
@@ -983,6 +1004,7 @@ abstract class NitroHttpNative extends HybridObject {
   int wsSend(int opcode, @zeroCopy Uint8List payload);
 
   void wsClose(int code, String reason);
+
   /// Frame flow control and payload release — [ackedFrames] carries the same
   /// meaning as `grantCredit`'s `ackedChunks`.
   void wsGrantCredit(int frameCount, int ackedFrames);

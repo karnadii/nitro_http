@@ -122,6 +122,8 @@ class RequestOptions {
     this.cacheMode,
     this.wantTimings,
     this.pinnedSpkiSha256,
+    this.resolvedHosts,
+    this.decodeContent,
   });
 
   /// Deadline for establishing the connection (DNS, TCP and TLS).
@@ -153,6 +155,23 @@ class RequestOptions {
   /// single high-value endpoint gets a stricter pin than the rest of the API.
   final String? pinnedSpkiSha256;
 
+  /// `CURLOPT_RESOLVE` entries this request must dial, in
+  /// `host:port:ip1,ip2` form.
+  ///
+  /// Use this when the caller resolved the name itself — for example through a
+  /// custom resolver plus an address policy — and wants the answer used for
+  /// this transfer without rebuilding the client. Entries here replace the
+  /// client's static overrides for the transfer; the connection cache still
+  /// keys reuse by host and port, so a pooled connection stays usable.
+  final List<String>? resolvedHosts;
+
+  /// Whether the engine should decode `Content-Encoding`.
+  ///
+  /// `null` inherits the client behaviour, which decodes. Set `false` to
+  /// receive the encoded bytes with `Content-Encoding` and `Content-Length`
+  /// intact — for a caller that wants to cap the size after inflation.
+  final bool? decodeContent;
+
   /// Whether no override at all is set.
   bool get isEmpty =>
       connectTimeout == null &&
@@ -161,7 +180,9 @@ class RequestOptions {
       maxRedirects == null &&
       cacheMode == null &&
       wantTimings == null &&
-      pinnedSpkiSha256 == null;
+      pinnedSpkiSha256 == null &&
+      resolvedHosts == null &&
+      decodeContent == null;
 
   /// Returns a copy with the supplied overrides replaced.
   ///
@@ -175,6 +196,8 @@ class RequestOptions {
     CacheMode? cacheMode,
     bool? wantTimings,
     String? pinnedSpkiSha256,
+    List<String>? resolvedHosts,
+    bool? decodeContent,
   }) => RequestOptions(
     connectTimeout: connectTimeout ?? this.connectTimeout,
     timeout: timeout ?? this.timeout,
@@ -183,6 +206,8 @@ class RequestOptions {
     cacheMode: cacheMode ?? this.cacheMode,
     wantTimings: wantTimings ?? this.wantTimings,
     pinnedSpkiSha256: pinnedSpkiSha256 ?? this.pinnedSpkiSha256,
+    resolvedHosts: resolvedHosts ?? this.resolvedHosts,
+    decodeContent: decodeContent ?? this.decodeContent,
   );
 
   /// Returns a copy with the named overrides removed, so they inherit again.
@@ -194,6 +219,8 @@ class RequestOptions {
     bool cacheMode = false,
     bool wantTimings = false,
     bool pinnedSpkiSha256 = false,
+    bool resolvedHosts = false,
+    bool decodeContent = false,
   }) => RequestOptions(
     connectTimeout: connectTimeout ? null : this.connectTimeout,
     timeout: timeout ? null : this.timeout,
@@ -202,6 +229,8 @@ class RequestOptions {
     cacheMode: cacheMode ? null : this.cacheMode,
     wantTimings: wantTimings ? null : this.wantTimings,
     pinnedSpkiSha256: pinnedSpkiSha256 ? null : this.pinnedSpkiSha256,
+    resolvedHosts: resolvedHosts ? null : this.resolvedHosts,
+    decodeContent: decodeContent ? null : this.decodeContent,
   );
 
   /// Returns these options with any unset field taken from [fallback].
@@ -218,6 +247,8 @@ class RequestOptions {
       cacheMode: cacheMode ?? fallback.cacheMode,
       wantTimings: wantTimings ?? fallback.wantTimings,
       pinnedSpkiSha256: pinnedSpkiSha256 ?? fallback.pinnedSpkiSha256,
+      resolvedHosts: resolvedHosts ?? fallback.resolvedHosts,
+      decodeContent: decodeContent ?? fallback.decodeContent,
     );
   }
 
@@ -231,7 +262,9 @@ class RequestOptions {
           other.maxRedirects == maxRedirects &&
           other.cacheMode == cacheMode &&
           other.wantTimings == wantTimings &&
-          other.pinnedSpkiSha256 == pinnedSpkiSha256;
+          other.pinnedSpkiSha256 == pinnedSpkiSha256 &&
+          other.decodeContent == decodeContent &&
+          _sameStrings(other.resolvedHosts, resolvedHosts);
 
   @override
   int get hashCode => Object.hash(
@@ -242,6 +275,8 @@ class RequestOptions {
     cacheMode,
     wantTimings,
     pinnedSpkiSha256,
+    resolvedHosts == null ? null : Object.hashAll(resolvedHosts!),
+    decodeContent,
   );
 
   @override
@@ -254,9 +289,21 @@ class RequestOptions {
       if (cacheMode != null) 'cacheMode: ${cacheMode!.name}',
       if (wantTimings != null) 'wantTimings: $wantTimings',
       if (pinnedSpkiSha256 != null) 'pinnedSpkiSha256: <set>',
+      if (resolvedHosts != null) 'resolvedHosts: ${resolvedHosts!.length}',
+      if (decodeContent != null) 'decodeContent: $decodeContent',
     ];
     return 'RequestOptions(${parts.join(', ')})';
   }
+}
+
+/// Compares two optional string lists structurally.
+bool _sameStrings(List<String>? a, List<String>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// An immutable description of one HTTP request.
@@ -372,23 +419,27 @@ class HttpRequest {
     Object? onReceiveProgress = _unset,
   }) => HttpRequest(
     method: method ?? this.method,
-    customMethod: identical(customMethod, _unset)
-        ? this.customMethod
-        : customMethod as String?,
+    customMethod:
+        identical(customMethod, _unset)
+            ? this.customMethod
+            : customMethod as String?,
     url: url ?? this.url,
     headers: headers ?? this.headers.clone(),
     body: identical(body, _unset) ? this.body : body as HttpBody?,
     expectedBody: expectedBody ?? this.expectedBody,
     options: options ?? this.options,
-    cancelToken: identical(cancelToken, _unset)
-        ? this.cancelToken
-        : cancelToken as CancelToken?,
-    onSendProgress: identical(onSendProgress, _unset)
-        ? this.onSendProgress
-        : onSendProgress as ProgressCallback?,
-    onReceiveProgress: identical(onReceiveProgress, _unset)
-        ? this.onReceiveProgress
-        : onReceiveProgress as ProgressCallback?,
+    cancelToken:
+        identical(cancelToken, _unset)
+            ? this.cancelToken
+            : cancelToken as CancelToken?,
+    onSendProgress:
+        identical(onSendProgress, _unset)
+            ? this.onSendProgress
+            : onSendProgress as ProgressCallback?,
+    onReceiveProgress:
+        identical(onReceiveProgress, _unset)
+            ? this.onReceiveProgress
+            : onReceiveProgress as ProgressCallback?,
   );
 
   @override

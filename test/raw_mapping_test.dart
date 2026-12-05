@@ -147,6 +147,7 @@ void main() {
     test('maps every HTTP version preference', () {
       const expected = <HttpVersionPref, RawHttpVersionPref>{
         HttpVersionPref.auto: RawHttpVersionPref.auto,
+        HttpVersionPref.http10Only: RawHttpVersionPref.http10Only,
         HttpVersionPref.http11Only: RawHttpVersionPref.http11Only,
         HttpVersionPref.http2: RawHttpVersionPref.http2,
         HttpVersionPref.http2Only: RawHttpVersionPref.http2Only,
@@ -270,6 +271,8 @@ void main() {
     test('maps every manual proxy kind', () {
       const expected = <ProxyKind, RawProxyMode>{
         ProxyKind.http: RawProxyMode.http,
+        ProxyKind.https: RawProxyMode.https,
+        ProxyKind.socks4: RawProxyMode.socks4,
         ProxyKind.socks5: RawProxyMode.socks5,
         ProxyKind.socks5Hostname: RawProxyMode.socks5Hostname,
       };
@@ -445,6 +448,8 @@ void main() {
       expect(raw.wantTimings, isTrue);
       expect(raw.uploadContentLength, -1);
       expect(raw.pinnedSpkiOverride, '');
+      expect(raw.resolvedHosts, isEmpty);
+      expect(raw.decodeContent, isTrue);
     });
 
     test('followRedirects is a tri-state', () {
@@ -468,6 +473,8 @@ void main() {
           cacheMode: CacheMode.onlyIfCached,
           wantTimings: false,
           pinnedSpkiSha256: 'pin=',
+          resolvedHosts: ['app.test:80:127.0.0.1'],
+          decodeContent: false,
         ),
         reportProgress: true,
         uploadContentLength: 99,
@@ -481,6 +488,8 @@ void main() {
       expect(raw.reportProgress, isTrue);
       expect(raw.uploadContentLength, 99);
       expect(raw.pinnedSpkiOverride, 'pin=');
+      expect(raw.resolvedHosts, ['app.test:80:127.0.0.1']);
+      expect(raw.decodeContent, isFalse);
     });
 
     test('toRawCacheMode maps every mode, and null is normal', () {

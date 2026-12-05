@@ -414,6 +414,10 @@ RequestTask::~RequestTask() {
     curl_slist_free_all(connectToList_);
     connectToList_ = nullptr;
   }
+  if (resolveList_ != nullptr) {
+    curl_slist_free_all(resolveList_);
+    resolveList_ = nullptr;
+  }
   if (uploadFile_ != nullptr) {
     fclose(uploadFile_);
     uploadFile_ = nullptr;
@@ -487,6 +491,25 @@ EngineError RequestTask::prepare(const ClientConfig& config,
 
   EngineError err = config.applyTo(easy_);
   if (!err.ok()) return err;
+
+  // Per-request DNS overrides. The client's list is replaced only when the
+  // request carries its own, so a plain request keeps the client's static
+  // overrides and a request resolved by the caller (through a custom resolver
+  // and an address policy, for example) pins exactly the addresses it checked.
+  // The connection cache is still keyed by host and port, so a pooled
+  // connection remains reusable across requests.
+  if (!options.resolvedHosts.empty()) {
+    for (const std::string& entry : options.resolvedHosts) {
+      if (entry.empty()) continue;
+      struct curl_slist* grown =
+          curl_slist_append(resolveList_, entry.c_str());
+      if (grown == nullptr) break;  // allocation failure: keep what we have
+      resolveList_ = grown;
+    }
+    if (resolveList_ != nullptr) {
+      curl_easy_setopt(easy_, CURLOPT_RESOLVE, resolveList_);
+    }
+  }
 
   // Per-request overrides. `-1` means "inherit", which is why these go through
   // `wire::inherit` rather than a plain comparison against zero.
@@ -944,6 +967,10 @@ size_t RequestTask::handleHeader(const char* data, size_t len) {
 }
 
 void RequestTask::beginContentDecoding() {
+  // A caller that asked for the encoded body caps and decodes it itself; that
+  // is the only way to bound a decompression bomb before it inflates.
+  if (!pending_.req.options.decodeContent) return;
+
   const RawHeader* encoding = findHeader(headers_, "Content-Encoding");
   if (encoding == nullptr) return;
 

@@ -285,6 +285,10 @@ class RequestTask {
   /// Owned `CURLOPT_CONNECT_TO` entry for an SNI override. curl does not copy
   /// the list, so it has to outlive the transfer.
   struct curl_slist* connectToList_ = nullptr;
+  /// Owned `CURLOPT_RESOLVE` entries for this transfer. A non-empty per-request
+  /// list replaces the client's static overrides for this handle, and has to
+  /// outlive the transfer for the same reason as [connectToList_].
+  struct curl_slist* resolveList_ = nullptr;
   FILE* uploadFile_ = nullptr;
 
   // Set when the request names a `responseFilePath`: the body is written here

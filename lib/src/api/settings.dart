@@ -22,6 +22,10 @@ enum HttpVersionPref {
   /// HTTP/1.1 otherwise, and a cached `Alt-Svc` entry may upgrade to HTTP/3.
   auto,
 
+  /// Force HTTP/1.0. No upgrade and no `Host` omission, so this is only useful
+  /// against a server that genuinely needs the 1996 framing.
+  http10Only,
+
   /// Force HTTP/1.1. Disables ALPN upgrade and `Alt-Svc` promotion.
   http11Only,
 
@@ -304,6 +308,13 @@ enum ProxyKind {
   /// http ones.
   http,
 
+  /// An HTTPS proxy: TLS to the proxy itself, then `CONNECT` to an https
+  /// target.
+  https,
+
+  /// A SOCKS4 proxy. Resolves hostnames locally and only carries IPv4.
+  socks4,
+
   /// A SOCKS5 proxy that resolves hostnames locally, then connects by IP.
   socks5,
 
@@ -338,6 +349,23 @@ sealed class ProxySettings {
     String? password,
     String? noProxy,
   }) = ManualProxySettings.http;
+
+  /// Route through an HTTPS proxy at [url]. TLS is used between this client and
+  /// the proxy; the target is reached with `CONNECT`.
+  const factory ProxySettings.https(
+    String url, {
+    String? username,
+    String? password,
+    String? noProxy,
+  }) = ManualProxySettings.https;
+
+  /// Route through a SOCKS4 proxy at [url], resolving hostnames locally.
+  const factory ProxySettings.socks4(
+    String url, {
+    String? username,
+    String? password,
+    String? noProxy,
+  }) = ManualProxySettings.socks4;
 
   /// Route through a SOCKS5 proxy at [url], resolving hostnames locally.
   const factory ProxySettings.socks5(
@@ -405,6 +433,22 @@ final class ManualProxySettings extends ProxySettings {
     this.password,
     this.noProxy,
   }) : mode = ProxyKind.http;
+
+  /// Creates an HTTPS proxy. See [ProxySettings.https].
+  const ManualProxySettings.https(
+    this.url, {
+    this.username,
+    this.password,
+    this.noProxy,
+  }) : mode = ProxyKind.https;
+
+  /// Creates a SOCKS4 proxy. See [ProxySettings.socks4].
+  const ManualProxySettings.socks4(
+    this.url, {
+    this.username,
+    this.password,
+    this.noProxy,
+  }) : mode = ProxyKind.socks4;
 
   /// Creates a locally-resolving SOCKS5 proxy. See [ProxySettings.socks5].
   const ManualProxySettings.socks5(
@@ -1021,10 +1065,12 @@ final class StreamChunkSettings {
   @override
   String toString() => switch (bytes) {
     -1 => 'StreamChunkSettings.immediate()',
-    0 => 'StreamChunkSettings.adaptive(minContentLength: $minContentLength, '
-        'maxHold: $maxHold)',
-    _ => 'StreamChunkSettings.fixed($bytes, '
-        'minContentLength: $minContentLength, maxHold: $maxHold)',
+    0 =>
+      'StreamChunkSettings.adaptive(minContentLength: $minContentLength, '
+          'maxHold: $maxHold)',
+    _ =>
+      'StreamChunkSettings.fixed($bytes, '
+          'minContentLength: $minContentLength, maxHold: $maxHold)',
   };
 }
 
@@ -1402,16 +1448,17 @@ final class ClientSettings {
       'unsupportedSettings: ${unsupportedSettings.name})';
 }
 
-Uri _withoutQuery(Uri uri) => uri.hasQuery
-    ? Uri(
-        scheme: uri.hasScheme ? uri.scheme : null,
-        userInfo: uri.userInfo.isEmpty ? null : uri.userInfo,
-        host: uri.hasAuthority ? uri.host : null,
-        port: uri.hasPort ? uri.port : null,
-        path: uri.path,
-        fragment: uri.hasFragment ? uri.fragment : null,
-      )
-    : uri;
+Uri _withoutQuery(Uri uri) =>
+    uri.hasQuery
+        ? Uri(
+          scheme: uri.hasScheme ? uri.scheme : null,
+          userInfo: uri.userInfo.isEmpty ? null : uri.userInfo,
+          host: uri.hasAuthority ? uri.host : null,
+          port: uri.hasPort ? uri.port : null,
+          path: uri.path,
+          fragment: uri.hasFragment ? uri.fragment : null,
+        )
+        : uri;
 
 bool _listEquals(List<String> a, List<String> b) {
   if (identical(a, b)) return true;

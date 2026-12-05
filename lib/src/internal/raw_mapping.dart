@@ -74,6 +74,8 @@ RawProxyConfig toRawProxy(ProxySettings proxy) {
       RawProxyConfig(
         mode: switch (mode) {
           ProxyKind.http => RawProxyMode.http,
+          ProxyKind.https => RawProxyMode.https,
+          ProxyKind.socks4 => RawProxyMode.socks4,
           ProxyKind.socks5 => RawProxyMode.socks5,
           ProxyKind.socks5Hostname => RawProxyMode.socks5Hostname,
         },
@@ -111,6 +113,7 @@ RawClientConfig toRawClientConfig(ClientSettings s) {
   return RawClientConfig(
     httpVersion: switch (s.httpVersionPref) {
       HttpVersionPref.auto => RawHttpVersionPref.auto,
+      HttpVersionPref.http10Only => RawHttpVersionPref.http10Only,
       HttpVersionPref.http11Only => RawHttpVersionPref.http11Only,
       HttpVersionPref.http2 => RawHttpVersionPref.http2,
       HttpVersionPref.http2Only => RawHttpVersionPref.http2Only,
@@ -242,8 +245,10 @@ RawRequestOptions toRawOptions(
     cacheMode: toRawCacheMode(o.cacheMode),
     reportProgress: reportProgress,
     wantTimings: o.wantTimings ?? true,
+    decodeContent: o.decodeContent ?? true,
     uploadContentLength: uploadContentLength,
     pinnedSpkiOverride: o.pinnedSpkiSha256 ?? '',
+    resolvedHosts: o.resolvedHosts ?? const <String>[],
     cancelTokenId: cancelTokenId,
   );
 }
