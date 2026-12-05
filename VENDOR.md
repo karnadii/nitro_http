@@ -40,6 +40,7 @@ file with a generator upgrade.
 ## Native build
 
 The package downloads/builds libcurl on the first Flutter build. The adapter
-sets `enableCompression: false` and decodes gzip/deflate in Dart for observed
-requests; buffered requests let the engine decode. The connection pool is raised
-by the adapter through `PoolSettings`, not here.
+keeps `enableCompression: true` for buffered requests and sets
+`decodeContent: false` per observed transfer, then decodes gzip/deflate in Dart
+so the size cap applies before inflation. The connection pool is raised by the
+adapter through `PoolSettings`, not here.
