@@ -5,13 +5,16 @@ Fork-specific additions used by `packages/flutter/network_nitro`. See
 
 ### Added
 
-* `RequestOptions.resolvedHosts` — per-transfer `CURLOPT_RESOLVE` entries, so a
+* `RequestOptions.resolvedHosts` — per-transfer `+host:port:ip` `CURLOPT_RESOLVE`
+  entries (expirable in `CURLSH`, failing closed on allocation error), so a
   caller can apply its own resolver and address policy without one client per
   origin.
 * `RequestOptions.decodeContent` — leave `Content-Encoding`/`Content-Length`
   and the encoded body intact for a caller-owned decompression cap.
 * `HttpVersionPref.http10Only` — pin HTTP/1.0.
-* `ProxySettings.https` — TLS to the proxy, `CONNECT` to the target.
+* `ProxySettings.https` — TLS to the proxy (`CURLOPT_PROXY_SSL_*` and
+  `CURLOPT_PROXY_CAINFO_BLOB` configured via `CertStore::apply`), `CONNECT` to
+  the target.
 * `ProxySettings.socks4` — SOCKS4 proxies.
 
 ### Fixed

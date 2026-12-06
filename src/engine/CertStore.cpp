@@ -290,6 +290,25 @@ bool setCaBundleBlob(CURL* easy, const std::string& pem, bool ownedByProcess) {
 #endif
 }
 
+/// Installs a CA bundle for the TLS connection to an HTTPS proxy.
+/// `CURLOPT_PROXY_SSL_CTX_FUNCTION` does not exist in curl, so the full PEM
+/// bundle is passed directly rather than an interned identity token.
+bool setProxyCaBundleBlob(CURL* easy, const std::string& pem,
+                          bool ownedByProcess) {
+#if LIBCURL_VERSION_NUM >= 0x074D00  // 7.77.0
+  struct curl_blob blob;
+  blob.data = const_cast<char*>(pem.data());
+  blob.len = pem.size();
+  blob.flags = ownedByProcess ? CURL_BLOB_NOCOPY : CURL_BLOB_COPY;
+  return curl_easy_setopt(easy, CURLOPT_PROXY_CAINFO_BLOB, &blob) == CURLE_OK;
+#else
+  (void)easy;
+  (void)pem;
+  (void)ownedByProcess;
+  return false;
+#endif
+}
+
 /// One SPKI pin, normalised to the `sha256//<canonical base64>` form curl
 /// parses. Accepts a bare hash, `sha256/…` and `sha256//…` so a value copied
 /// out of another HTTP client's config works unchanged. Re-encodes from the
@@ -521,13 +540,15 @@ const std::string* CertStore::internPem(const std::string& pem) {
 
 EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                              const std::string& pinOverride,
-                             const std::string* stableRootsPem) {
+                             const std::string* stableRootsPem,
+                             bool hasHttpsProxy) {
   // Function-local so the directive cannot leak into the next source file
   // of the unity translation unit.
   using namespace certdetail;  // NOLINT(build/namespaces)
 
   const bool wantsTls = tls.verifyCertificates || !tls.clientCertPem.empty() ||
-                        !tls.pinnedSpkiSha256.empty() || !pinOverride.empty();
+                        !tls.pinnedSpkiSha256.empty() || !pinOverride.empty() ||
+                        hasHttpsProxy;
   if (wantsTls && !backendHasSsl()) {
     warnOnce(g_warnNoTls,
              "nitro_http: this libcurl was built without TLS support; https "
@@ -538,6 +559,12 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                    tls.verifyCertificates ? 1L : 0L);
   curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST,
                    tls.verifyCertificates ? 2L : 0L);
+  if (hasHttpsProxy) {
+    curl_easy_setopt(easy, CURLOPT_PROXY_SSL_VERIFYPEER,
+                     tls.verifyCertificates ? 1L : 0L);
+    curl_easy_setopt(easy, CURLOPT_PROXY_SSL_VERIFYHOST,
+                     tls.verifyCertificates ? 2L : 0L);
+  }
   if (!tls.verifyCertificates) {
     warnOnce(g_warnVerifyDisabled,
              "nitro_http: certificate verification is DISABLED on this client. "
@@ -558,6 +585,10 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
       // curl imports the CryptoAPI ROOT store itself; crypt32 is linked.
       curl_easy_setopt(easy, CURLOPT_SSL_OPTIONS,
                        static_cast<long>(CURLSSLOPT_NATIVE_CA));
+      if (hasHttpsProxy) {
+        curl_easy_setopt(easy, CURLOPT_PROXY_SSL_OPTIONS,
+                         static_cast<long>(CURLSSLOPT_NATIVE_CA));
+      }
 #else
       if (!setCaBundleBlob(easy, bundledRootsPem(), true)) {
         warnOnce(
@@ -565,6 +596,9 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
             "nitro_http: this libcurl supports neither CURLSSLOPT_NATIVE_CA "
             "nor CURLOPT_CAINFO_BLOB; falling back to its compiled-in trust "
             "store");
+      }
+      if (hasHttpsProxy) {
+        setProxyCaBundleBlob(easy, bundledRootsPem(), true);
       }
 #endif
 #elif defined(__ANDROID__) || defined(__linux__)
@@ -584,10 +618,15 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                  "nitro_http: no CA roots available from the platform or the "
                  "compiled-in bundle; falling back to this libcurl's own trust "
                  "store");
-      } else if (!setCaBundleBlob(easy, roots, true)) {
-        warnOnce(g_warnNoBlobSupport,
-                 "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; "
-                 "falling back to its compiled-in trust store");
+      } else {
+        if (!setCaBundleBlob(easy, roots, true)) {
+          warnOnce(g_warnNoBlobSupport,
+                   "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; "
+                   "falling back to its compiled-in trust store");
+        }
+        if (hasHttpsProxy) {
+          setProxyCaBundleBlob(easy, roots, true);
+        }
       }
 #elif defined(__APPLE__)
       // Nothing to install only when the backend reads the Keychain itself;
@@ -598,19 +637,24 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
           warnOnce(g_warnEmptyBundle,
                    "nitro_http: no CA roots available from the compiled-in "
                    "bundle (run tool/gen_mozilla_roots.sh); HTTPS will fail");
-        } else if (!setCaBundleBlob(easy, roots, true)) {
-          warnOnce(g_warnNoBlobSupport,
-                   "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; "
-                   "falling back to its compiled-in trust store");
         } else {
-          // The bundle is Mozilla's root list, so a root added to the Keychain
-          // by a user or MDM profile is not trusted.
-          warnOnce(g_warnAppleKeychainUnavailable,
-                   "nitro_http: the linked TLS backend cannot read the Apple "
-                   "Keychain, so RootCaSource.platform is served by the "
-                   "compiled-in Mozilla bundle; user- or MDM-installed roots "
-                   "are not trusted. Pass RootCaSource.custom with your own "
-                   "PEM if you need them.");
+          if (!setCaBundleBlob(easy, roots, true)) {
+            warnOnce(g_warnNoBlobSupport,
+                     "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; "
+                     "falling back to its compiled-in trust store");
+          } else {
+            // The bundle is Mozilla's root list, so a root added to the Keychain
+            // by a user or MDM profile is not trusted.
+            warnOnce(g_warnAppleKeychainUnavailable,
+                     "nitro_http: the linked TLS backend cannot read the Apple "
+                     "Keychain, so RootCaSource.platform is served by the "
+                     "compiled-in Mozilla bundle; user- or MDM-installed roots "
+                     "are not trusted. Pass RootCaSource.custom with your own "
+                     "PEM if you need them.");
+          }
+          if (hasHttpsProxy) {
+            setProxyCaBundleBlob(easy, roots, true);
+          }
         }
       }
 #else
@@ -620,6 +664,9 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
         warnOnce(g_warnNoBlobSupport,
                  "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; "
                  "falling back to its compiled-in trust store");
+      }
+      if (hasHttpsProxy) {
+        setProxyCaBundleBlob(easy, bundledRootsPem(), true);
       }
 #endif
       break;
@@ -635,10 +682,15 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                  "nitro_http: the compiled-in CA bundle is empty (run "
                  "tool/gen_mozilla_roots.sh); falling back to this libcurl's "
                  "own trust store");
-      } else if (!setCaBundleBlob(easy, roots, true)) {
-        warnOnce(g_warnNoBlobSupport,
-                 "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; the "
-                 "compiled-in CA bundle cannot be installed");
+      } else {
+        if (!setCaBundleBlob(easy, roots, true)) {
+          warnOnce(g_warnNoBlobSupport,
+                   "nitro_http: this libcurl predates CURLOPT_CAINFO_BLOB; the "
+                   "compiled-in CA bundle cannot be installed");
+        }
+        if (hasHttpsProxy) {
+          setProxyCaBundleBlob(easy, roots, true);
+        }
       }
       break;
     }
@@ -653,12 +705,19 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
       // handle. Otherwise COPY: the config this string lives in can be replaced
       // while the handle is still in flight.
       const bool borrowed = stableRootsPem != nullptr;
-      if (!setCaBundleBlob(easy, borrowed ? *stableRootsPem : tls.trustedRootsPem,
-                           borrowed)) {
+      const std::string& customPem =
+          borrowed ? *stableRootsPem : tls.trustedRootsPem;
+      if (!setCaBundleBlob(easy, customPem, borrowed)) {
         return EngineError::make(
             RawErrorKind::RAWERRORKIND_BAD_REQUEST,
             "this libcurl predates CURLOPT_CAINFO_BLOB, so a custom PEM trust "
             "store cannot be installed");
+      }
+      if (hasHttpsProxy && !setProxyCaBundleBlob(easy, customPem, borrowed)) {
+        return EngineError::make(
+            RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+            "this libcurl predates CURLOPT_PROXY_CAINFO_BLOB, so a custom PEM "
+            "trust store cannot be installed for an HTTPS proxy");
       }
       break;
     }
@@ -678,6 +737,9 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
             "really want to skip verification");
       }
       curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
+      if (hasHttpsProxy) {
+        curl_easy_setopt(easy, CURLOPT_PROXY_SSL_VERIFYPEER, 0L);
+      }
       warnOnce(g_warnTrustNone,
                "nitro_http: rootCaSource is 'none', so the SPKI pin is the only "
                "thing authenticating this connection");
@@ -793,6 +855,10 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
   if (minVersion != CURL_SSLVERSION_DEFAULT ||
       maxVersion != CURL_SSLVERSION_MAX_DEFAULT) {
     curl_easy_setopt(easy, CURLOPT_SSLVERSION, minVersion | maxVersion);
+    if (hasHttpsProxy) {
+      curl_easy_setopt(easy, CURLOPT_PROXY_SSLVERSION,
+                       minVersion | maxVersion);
+    }
   }
 
   // ── SNI override ───────────────────────────────────────────────────────────

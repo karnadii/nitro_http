@@ -57,9 +57,12 @@ class CertStore {
   /// [stableRootsPem], when given, is a process-lifetime copy of
   /// `tls.trustedRootsPem` (see `internPem`): curl then borrows it instead of
   /// copying a custom trust bundle into the handle on every request.
+  /// [hasHttpsProxy] mirrors certificate verification, trust anchors and TLS
+  /// version bounds onto the TLS connection to an `HTTPS` proxy.
   static EngineError apply(CURL* easy, const RawTlsConfig& tls,
                            const std::string& pinOverride,
-                           const std::string* stableRootsPem = nullptr);
+                           const std::string* stableRootsPem = nullptr,
+                           bool hasHttpsProxy = false);
 
   /// One immortal copy per distinct [pem]. Called when a client is configured,
   /// never per request. Bounded by the number of distinct custom bundles an

@@ -496,14 +496,26 @@ EngineError RequestTask::prepare(const ClientConfig& config,
   // request carries its own, so a plain request keeps the client's static
   // overrides and a request resolved by the caller (through a custom resolver
   // and an address policy, for example) pins exactly the addresses it checked.
+  // Prefixing `+` (curl 7.75+) lets curl expire entries on its DNS cache
+  // timeout instead of pinning every dynamic host permanently in `CURLSH`.
   // The connection cache is still keyed by host and port, so a pooled
   // connection remains reusable across requests.
   if (!options.resolvedHosts.empty()) {
     for (const std::string& entry : options.resolvedHosts) {
       if (entry.empty()) continue;
-      struct curl_slist* grown =
-          curl_slist_append(resolveList_, entry.c_str());
-      if (grown == nullptr) break;  // allocation failure: keep what we have
+#if LIBCURL_VERSION_NUM >= 0x074B00  // 7.75.0
+      const bool hasOp = entry[0] == '+' || entry[0] == '-';
+      const std::string formatted = hasOp ? entry : "+" + entry;
+      const char* rawEntry = formatted.c_str();
+#else
+      const char* rawEntry = entry.c_str();
+#endif
+      struct curl_slist* grown = curl_slist_append(resolveList_, rawEntry);
+      if (grown == nullptr) {
+        return EngineError::make(
+            RawErrorKind::RAWERRORKIND_ENGINE_ERROR,
+            "failed to allocate CURLOPT_RESOLVE list");
+      }
       resolveList_ = grown;
     }
     if (resolveList_ != nullptr) {
@@ -687,8 +699,10 @@ EngineError RequestTask::prepare(const ClientConfig& config,
     curl_easy_setopt(easy_, CURLOPT_SHARE, share);
   }
 
+  const bool hasHttpsProxy =
+      config.raw().proxy.mode == RawProxyMode::RAWPROXYMODE_HTTPS;
   err = CertStore::apply(easy_, config.raw().tls, options.pinnedSpkiOverride,
-                         config.stableRootsPem());
+                         config.stableRootsPem(), hasHttpsProxy);
   if (!err.ok()) return err;
 
   if (cookies != nullptr) cookies->attach(easy_);
