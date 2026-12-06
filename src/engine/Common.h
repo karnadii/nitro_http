@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -29,6 +30,29 @@
 #include "../../lib/src/generated/cpp/nitro_http.native.g.h"
 
 namespace nitrohttp {
+
+/// Canonical `(ip, port)` key used by `CurlEngine`'s refcounted strict
+/// resolved-host allowlist. IPv4-mapped IPv6 addresses are normalised to IPv4.
+struct EndpointKey {
+  bool isV6 = false;
+  uint16_t port = 0;
+  std::array<uint8_t, 16> addr{};
+
+  bool operator==(const EndpointKey& other) const {
+    return isV6 == other.isV6 && port == other.port && addr == other.addr;
+  }
+};
+
+struct EndpointKeyHash {
+  size_t operator()(const EndpointKey& key) const noexcept {
+    size_t h =
+        static_cast<size_t>(key.isV6) ^ (static_cast<size_t>(key.port) << 1);
+    for (const uint8_t b : key.addr) {
+      h = (h * 1315423911u) ^ b;
+    }
+    return h;
+  }
+};
 
 // ── Time ─────────────────────────────────────────────────────────────────────
 

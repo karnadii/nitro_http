@@ -128,6 +128,12 @@ class CurlEngine {
   /// Removes a completed task's handle and destroys it. Loop thread only.
   void retire(RequestTask* task);
 
+  /// Refcounted strict resolved-host allowlist consulted by
+  /// `RequestTask::onOpenSocket`. Thread-safe.
+  void retainStrictEndpoints(const std::vector<EndpointKey>& endpoints);
+  void releaseStrictEndpoints(const std::vector<EndpointKey>& endpoints);
+  bool isStrictEndpointAllowed(const EndpointKey& endpoint) const;
+
   const ThreadGuard& loopGuard() const { return loopGuard_; }
 
  private:
@@ -256,6 +262,9 @@ class CurlEngine {
   /// a transfer up, which reads both, does not hold the mutex the Dart isolate
   /// needs for every submit and upload write. Never held together with it.
   std::mutex configMtx_;
+
+  mutable std::mutex strictAllowlistMtx_;
+  std::unordered_map<EndpointKey, int64_t, EndpointKeyHash> strictAllowlist_;
 
   /// Changed only by the loop thread, under `inboxMtx_`; other threads look
   /// tasks up under the same mutex. A task is registered before it is set up —

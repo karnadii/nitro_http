@@ -51,7 +51,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../deps/versions.cmake")
 
 option(NITRO_HTTP_ALLOW_SYSTEM_CURL
        "Permit falling back to a system libcurl when no vendored slice is available"
-       ON)
+       OFF)
 
 # ── Target slice identification ──────────────────────────────────────────────
 function(_nh_slice_name out)

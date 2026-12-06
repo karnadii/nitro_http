@@ -216,10 +216,7 @@ long ClientConfig::curlHttpVersion() const {
 #if NITRO_HTTP_HAS_H3ONLY_ENUM
       if (hasHttp3()) return CURL_HTTP_VERSION_3ONLY;
 #endif
-#if NITRO_HTTP_HAS_H3_ENUM
-      if (hasHttp3()) return CURL_HTTP_VERSION_3;
-#endif
-      return CURL_HTTP_VERSION_2TLS;
+      return CURL_HTTP_VERSION_NONE;
     case RawHttpVersionPref::RAWHTTPVERSIONPREF_AUTO:
       break;
   }
@@ -232,6 +229,22 @@ EngineError ClientConfig::applyTo(CURL* easy) const {
   if (easy == nullptr) {
     return EngineError::make(RawErrorKind::RAWERRORKIND_ENGINE_ERROR,
                              "applyTo called with a null easy handle");
+  }
+
+  if (raw_.httpVersion == RawHttpVersionPref::RAWHTTPVERSIONPREF_HTTP3_ONLY) {
+#if NITRO_HTTP_HAS_H3ONLY_ENUM
+    if (!hasHttp3()) {
+      return EngineError::make(
+          RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+          "HTTP/3-only was requested, but this libcurl build has no HTTP/3 "
+          "support");
+    }
+#else
+    return EngineError::make(
+        RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+        "HTTP/3-only was requested, but this libcurl predates "
+        "CURL_HTTP_VERSION_3ONLY");
+#endif
   }
 
   curl_easy_setopt(easy, CURLOPT_HTTP_VERSION, curlHttpVersion());
@@ -434,11 +447,22 @@ EngineError ClientConfig::applyTo(CURL* easy) const {
       }
       curl_easy_setopt(easy, CURLOPT_PROXYTYPE, type);
       if (!proxy.username.empty() || !proxy.password.empty()) {
+#if LIBCURL_VERSION_NUM >= 0x071301  // 7.19.1
+        if (!proxy.username.empty()) {
+          curl_easy_setopt(easy, CURLOPT_PROXYUSERNAME, proxy.username.c_str());
+        }
+        curl_easy_setopt(easy, CURLOPT_PROXYPASSWORD, proxy.password.c_str());
+#else
         const std::string credentials = proxy.username + ":" + proxy.password;
         curl_easy_setopt(easy, CURLOPT_PROXYUSERPWD, credentials.c_str());
+#endif
       }
       break;
     }
+    default:
+      return EngineError::make(
+          RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+          "unknown proxy mode " + std::to_string(static_cast<int>(proxy.mode)));
   }
   if (proxyModeNeedsUrl(proxy.mode)) {
     // An explicitly configured proxy applies to every host. An empty

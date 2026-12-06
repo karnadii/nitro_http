@@ -124,7 +124,12 @@ class RequestOptions {
     this.pinnedSpkiSha256,
     this.resolvedHosts,
     this.decodeContent,
-  });
+    this.strictResolvedHosts,
+    this.maxResponseBytes,
+  }) : assert(
+         maxResponseBytes == null || maxResponseBytes >= 0,
+         'maxResponseBytes must not be negative',
+       );
 
   /// Deadline for establishing the connection (DNS, TCP and TLS).
   final Duration? connectTimeout;
@@ -172,6 +177,14 @@ class RequestOptions {
   /// intact — for a caller that wants to cap the size after inflation.
   final bool? decodeContent;
 
+  /// When `true`, forbids falling back to system DNS and restricts outbound
+  /// socket connections to the engine's strict endpoint allowlist.
+  final bool? strictResolvedHosts;
+
+  /// Per-request cap on decoded response bytes (`null` inherits the client's
+  /// `ClientSettings.maxResponseBytes`, `0` allows unlimited).
+  final int? maxResponseBytes;
+
   /// Whether no override at all is set.
   bool get isEmpty =>
       connectTimeout == null &&
@@ -182,7 +195,9 @@ class RequestOptions {
       wantTimings == null &&
       pinnedSpkiSha256 == null &&
       resolvedHosts == null &&
-      decodeContent == null;
+      decodeContent == null &&
+      strictResolvedHosts == null &&
+      maxResponseBytes == null;
 
   /// Returns a copy with the supplied overrides replaced.
   ///
@@ -198,6 +213,8 @@ class RequestOptions {
     String? pinnedSpkiSha256,
     List<String>? resolvedHosts,
     bool? decodeContent,
+    bool? strictResolvedHosts,
+    int? maxResponseBytes,
   }) => RequestOptions(
     connectTimeout: connectTimeout ?? this.connectTimeout,
     timeout: timeout ?? this.timeout,
@@ -208,6 +225,8 @@ class RequestOptions {
     pinnedSpkiSha256: pinnedSpkiSha256 ?? this.pinnedSpkiSha256,
     resolvedHosts: resolvedHosts ?? this.resolvedHosts,
     decodeContent: decodeContent ?? this.decodeContent,
+    strictResolvedHosts: strictResolvedHosts ?? this.strictResolvedHosts,
+    maxResponseBytes: maxResponseBytes ?? this.maxResponseBytes,
   );
 
   /// Returns a copy with the named overrides removed, so they inherit again.
@@ -221,6 +240,8 @@ class RequestOptions {
     bool pinnedSpkiSha256 = false,
     bool resolvedHosts = false,
     bool decodeContent = false,
+    bool strictResolvedHosts = false,
+    bool maxResponseBytes = false,
   }) => RequestOptions(
     connectTimeout: connectTimeout ? null : this.connectTimeout,
     timeout: timeout ? null : this.timeout,
@@ -231,6 +252,8 @@ class RequestOptions {
     pinnedSpkiSha256: pinnedSpkiSha256 ? null : this.pinnedSpkiSha256,
     resolvedHosts: resolvedHosts ? null : this.resolvedHosts,
     decodeContent: decodeContent ? null : this.decodeContent,
+    strictResolvedHosts: strictResolvedHosts ? null : this.strictResolvedHosts,
+    maxResponseBytes: maxResponseBytes ? null : this.maxResponseBytes,
   );
 
   /// Returns these options with any unset field taken from [fallback].
@@ -249,6 +272,8 @@ class RequestOptions {
       pinnedSpkiSha256: pinnedSpkiSha256 ?? fallback.pinnedSpkiSha256,
       resolvedHosts: resolvedHosts ?? fallback.resolvedHosts,
       decodeContent: decodeContent ?? fallback.decodeContent,
+      strictResolvedHosts: strictResolvedHosts ?? fallback.strictResolvedHosts,
+      maxResponseBytes: maxResponseBytes ?? fallback.maxResponseBytes,
     );
   }
 
@@ -264,6 +289,8 @@ class RequestOptions {
           other.wantTimings == wantTimings &&
           other.pinnedSpkiSha256 == pinnedSpkiSha256 &&
           other.decodeContent == decodeContent &&
+          other.strictResolvedHosts == strictResolvedHosts &&
+          other.maxResponseBytes == maxResponseBytes &&
           _sameStrings(other.resolvedHosts, resolvedHosts);
 
   @override
@@ -277,6 +304,8 @@ class RequestOptions {
     pinnedSpkiSha256,
     resolvedHosts == null ? null : Object.hashAll(resolvedHosts!),
     decodeContent,
+    strictResolvedHosts,
+    maxResponseBytes,
   );
 
   @override
@@ -291,6 +320,9 @@ class RequestOptions {
       if (pinnedSpkiSha256 != null) 'pinnedSpkiSha256: <set>',
       if (resolvedHosts != null) 'resolvedHosts: ${resolvedHosts!.length}',
       if (decodeContent != null) 'decodeContent: $decodeContent',
+      if (strictResolvedHosts != null)
+        'strictResolvedHosts: $strictResolvedHosts',
+      if (maxResponseBytes != null) 'maxResponseBytes: $maxResponseBytes',
     ];
     return 'RequestOptions(${parts.join(', ')})';
   }

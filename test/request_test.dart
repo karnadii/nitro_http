@@ -35,6 +35,10 @@ void main() {
         RequestOptions(cacheMode: CacheMode.bypass),
         RequestOptions(wantTimings: false),
         RequestOptions(pinnedSpkiSha256: 'abc'),
+        RequestOptions(resolvedHosts: ['a:80:1.2.3.4']),
+        RequestOptions(decodeContent: false),
+        RequestOptions(strictResolvedHosts: true),
+        RequestOptions(maxResponseBytes: 1024),
       ];
 
       for (final option in options) {
@@ -65,6 +69,8 @@ void main() {
         cacheMode: CacheMode.refresh,
         wantTimings: false,
         pinnedSpkiSha256: 'pin',
+        strictResolvedHosts: true,
+        maxResponseBytes: 512,
       );
 
       expect(base.copyWith(), base);
@@ -79,6 +85,8 @@ void main() {
         cacheMode: CacheMode.onlyIfCached,
         wantTimings: true,
         pinnedSpkiSha256: 'pin',
+        strictResolvedHosts: true,
+        maxResponseBytes: 2048,
       );
 
       expect(copy.connectTimeout, const Duration(seconds: 2));
@@ -88,6 +96,8 @@ void main() {
       expect(copy.cacheMode, CacheMode.onlyIfCached);
       expect(copy.wantTimings, isTrue);
       expect(copy.pinnedSpkiSha256, 'pin');
+      expect(copy.strictResolvedHosts, isTrue);
+      expect(copy.maxResponseBytes, 2048);
     });
   });
 
@@ -100,6 +110,8 @@ void main() {
       cacheMode: CacheMode.refresh,
       wantTimings: false,
       pinnedSpkiSha256: 'pin',
+      strictResolvedHosts: true,
+      maxResponseBytes: 1024,
     );
 
     test('drops nothing by default', () {
@@ -114,6 +126,8 @@ void main() {
       expect(full.clear(cacheMode: true).cacheMode, isNull);
       expect(full.clear(wantTimings: true).wantTimings, isNull);
       expect(full.clear(pinnedSpkiSha256: true).pinnedSpkiSha256, isNull);
+      expect(full.clear(strictResolvedHosts: true).strictResolvedHosts, isNull);
+      expect(full.clear(maxResponseBytes: true).maxResponseBytes, isNull);
     });
 
     test('clearing everything yields the empty options', () {
@@ -125,6 +139,8 @@ void main() {
         cacheMode: true,
         wantTimings: true,
         pinnedSpkiSha256: true,
+        strictResolvedHosts: true,
+        maxResponseBytes: true,
       );
 
       expect(cleared.isEmpty, isTrue);
@@ -201,6 +217,8 @@ void main() {
       expect(base, isNot(const RequestOptions(cacheMode: CacheMode.bypass)));
       expect(base, isNot(const RequestOptions(wantTimings: true)));
       expect(base, isNot(const RequestOptions(pinnedSpkiSha256: '')));
+      expect(base, isNot(const RequestOptions(strictResolvedHosts: true)));
+      expect(base, isNot(const RequestOptions(maxResponseBytes: 1)));
       expect(base, isNot(Object()));
     });
   });
@@ -285,7 +303,11 @@ void main() {
           method: HttpMethod.custom,
           customMethod: token,
         );
-        expect(() => request.methodToken, throwsArgumentError, reason: '$token');
+        expect(
+          () => request.methodToken,
+          throwsArgumentError,
+          reason: '$token',
+        );
       }
     });
   });

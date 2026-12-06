@@ -1109,4 +1109,34 @@ void CurlEngine::setCache(std::shared_ptr<HttpCache> cache) {
   push(std::move(op));
 }
 
+void CurlEngine::retainStrictEndpoints(
+    const std::vector<EndpointKey>& endpoints) {
+  if (endpoints.empty()) return;
+  std::lock_guard<std::mutex> lock(strictAllowlistMtx_);
+  for (const EndpointKey& key : endpoints) {
+    strictAllowlist_[key] += 1;
+  }
+}
+
+void CurlEngine::releaseStrictEndpoints(
+    const std::vector<EndpointKey>& endpoints) {
+  if (endpoints.empty()) return;
+  std::lock_guard<std::mutex> lock(strictAllowlistMtx_);
+  for (const EndpointKey& key : endpoints) {
+    const auto it = strictAllowlist_.find(key);
+    if (it == strictAllowlist_.end()) continue;
+    if (it->second <= 1) {
+      strictAllowlist_.erase(it);
+    } else {
+      it->second -= 1;
+    }
+  }
+}
+
+bool CurlEngine::isStrictEndpointAllowed(const EndpointKey& endpoint) const {
+  std::lock_guard<std::mutex> lock(strictAllowlistMtx_);
+  const auto it = strictAllowlist_.find(endpoint);
+  return it != strictAllowlist_.end() && it->second > 0;
+}
+
 }  // namespace nitrohttp

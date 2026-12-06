@@ -16,10 +16,19 @@
 #include "RequestTask.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
 
 #include "CertStore.h"
 #include "ClientConfig.h"
@@ -30,6 +39,136 @@
 #include "Wire.h"
 
 namespace nitrohttp {
+
+namespace requestdetail {
+namespace {
+
+bool isIpv4MappedBytes(const uint8_t* bytes) {
+  for (int i = 0; i < 10; ++i) {
+    if (bytes[i] != 0) return false;
+  }
+  return bytes[10] == 0xff && bytes[11] == 0xff;
+}
+
+bool parseIpAddress(const std::string& raw, bool* isV6,
+                    std::array<uint8_t, 16>* out) {
+  if (raw.empty()) return false;
+  std::string text = raw;
+  if (text.front() == '[' || text.back() == ']') {
+    if (text.size() < 3 || text.front() != '[' || text.back() != ']') {
+      return false;
+    }
+    text = text.substr(1, text.size() - 2);
+  }
+  out->fill(0);
+  struct in_addr v4{};
+  if (::inet_pton(AF_INET, text.c_str(), &v4) == 1) {
+    *isV6 = false;
+    std::memcpy(out->data(), &v4, 4);
+    return true;
+  }
+  struct in6_addr v6{};
+  if (::inet_pton(AF_INET6, text.c_str(), &v6) == 1) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&v6);
+    if (isIpv4MappedBytes(bytes)) {
+      *isV6 = false;
+      std::memcpy(out->data(), bytes + 12, 4);
+    } else {
+      *isV6 = true;
+      std::memcpy(out->data(), bytes, 16);
+    }
+    return true;
+  }
+  return false;
+}
+
+bool endpointFromSockaddr(const struct sockaddr* sa, EndpointKey* out) {
+  if (sa == nullptr || out == nullptr) return false;
+  if (sa->sa_family == AF_INET) {
+    const auto* sin = reinterpret_cast<const struct sockaddr_in*>(sa);
+    out->isV6 = false;
+    out->port = ntohs(sin->sin_port);
+    out->addr.fill(0);
+    std::memcpy(out->addr.data(), &sin->sin_addr, 4);
+    return true;
+  }
+  if (sa->sa_family == AF_INET6) {
+    const auto* sin6 = reinterpret_cast<const struct sockaddr_in6*>(sa);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&sin6->sin6_addr);
+    out->port = ntohs(sin6->sin6_port);
+    if (isIpv4MappedBytes(bytes)) {
+      out->isV6 = false;
+      out->addr.fill(0);
+      std::memcpy(out->addr.data(), bytes + 12, 4);
+    } else {
+      out->isV6 = true;
+      std::memcpy(out->addr.data(), bytes, 16);
+    }
+    return true;
+  }
+  return false;
+}
+
+bool parseResolveEntryEndpoints(const std::string& entry,
+                                std::vector<EndpointKey>* out) {
+  if (entry.empty()) return false;
+  size_t pos = 0;
+  if (entry[pos] == '+') {
+    ++pos;
+  } else if (entry[pos] == '-') {
+    return false;
+  }
+  if (pos >= entry.size()) return false;
+
+  size_t colon1 = std::string::npos;
+  if (entry[pos] == '[') {
+    const size_t close = entry.find(']', pos + 1);
+    if (close == std::string::npos || close == pos + 1 ||
+        close + 1 >= entry.size() || entry[close + 1] != ':') {
+      return false;
+    }
+    colon1 = close + 1;
+  } else {
+    colon1 = entry.find(':', pos);
+  }
+  if (colon1 == std::string::npos || colon1 == pos) return false;
+
+  const size_t portStart = colon1 + 1;
+  const size_t colon2 = entry.find(':', portStart);
+  if (colon2 == std::string::npos || colon2 == portStart) return false;
+
+  uint32_t portVal = 0;
+  for (size_t i = portStart; i < colon2; ++i) {
+    const char c = entry[i];
+    if (c < '0' || c > '9') return false;
+    portVal = portVal * 10u + static_cast<uint32_t>(c - '0');
+    if (portVal > 65535u) return false;
+  }
+  if (portVal == 0u) return false;
+  const uint16_t port = static_cast<uint16_t>(portVal);
+
+  const size_t ipsStart = colon2 + 1;
+  if (ipsStart >= entry.size()) return false;
+
+  size_t cur = ipsStart;
+  while (cur <= entry.size()) {
+    const size_t comma = entry.find(',', cur);
+    const size_t end = (comma == std::string::npos) ? entry.size() : comma;
+    if (end == cur) return false;
+    const std::string ip = entry.substr(cur, end - cur);
+    EndpointKey key{};
+    key.port = port;
+    if (!parseIpAddress(ip, &key.isV6, &key.addr)) return false;
+    out->push_back(key);
+    if (comma == std::string::npos) break;
+    cur = comma + 1;
+  }
+  return true;
+}
+
+}  // namespace
+}  // namespace requestdetail
+
 namespace {
 
 /// Cached bodies are replayed in blocks this size so a 40 MB entry does not
@@ -395,6 +534,11 @@ RequestTask::~RequestTask() {
   // that is still running finds out on its next reserve and stops.
   if (pipe_) pipe_->closeProducer();
 
+  if (!retainedStrictEndpoints_.empty()) {
+    engine_.releaseStrictEndpoints(retainedStrictEndpoints_);
+    retainedStrictEndpoints_.clear();
+  }
+
   // Last line of defence for exactly-once completion. Reaching here uncompleted
   // is an engine bug, but a hung Dart Future is worse than a wrong error kind.
   if (!completed_) {
@@ -453,7 +597,9 @@ EngineError RequestTask::prepare(const ClientConfig& config,
     return EngineError::make(RawErrorKind::RAWERRORKIND_BAD_REQUEST,
                              "custom method requested without a method token");
   }
-  maxResponseBytes_ = config.raw().maxResponseBytes;
+  const int64_t rawMaxBytes =
+      wire::inherit(options.maxResponseBytes, config.raw().maxResponseBytes);
+  maxResponseBytes_ = rawMaxBytes > 0 ? rawMaxBytes : 0;
   // Copied now, while the engine holds the config still. The response head
   // needs them much later, and reading the engine's config then would race a
   // `configure` on the Dart thread.
@@ -521,6 +667,43 @@ EngineError RequestTask::prepare(const ClientConfig& config,
     if (resolveList_ != nullptr) {
       curl_easy_setopt(easy_, CURLOPT_RESOLVE, resolveList_);
     }
+  }
+
+  strictResolvedHosts_ = options.strictResolvedHosts;
+  if (strictResolvedHosts_) {
+    using namespace requestdetail;  // NOLINT(build/namespaces)
+    if (!config.raw().altSvcCachePath.empty()) {
+      return EngineError::make(
+          RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+          "altSvcCachePath cannot be used with strictResolvedHosts");
+    }
+    std::vector<EndpointKey> parsed;
+    for (const std::string& entry : options.resolvedHosts) {
+      if (entry.empty()) continue;
+      if (!parseResolveEntryEndpoints(entry, &parsed)) {
+        return EngineError::make(
+            RawErrorKind::RAWERRORKIND_BAD_REQUEST,
+            "malformed resolvedHosts entry under strictResolvedHosts: " +
+                entry);
+      }
+    }
+    retainedStrictEndpoints_.clear();
+    for (const EndpointKey& key : parsed) {
+      if (std::find(retainedStrictEndpoints_.begin(),
+                    retainedStrictEndpoints_.end(),
+                    key) == retainedStrictEndpoints_.end()) {
+        retainedStrictEndpoints_.push_back(key);
+      }
+    }
+    engine_.retainStrictEndpoints(retainedStrictEndpoints_);
+    curl_easy_setopt(easy_, CURLOPT_OPENSOCKETFUNCTION,
+                     &RequestTask::onOpenSocket);
+    curl_easy_setopt(easy_, CURLOPT_OPENSOCKETDATA, this);
+#if LIBCURL_VERSION_NUM >= 0x073B00  // 7.59.0
+    curl_easy_setopt(easy_, CURLOPT_RESOLVER_START_FUNCTION,
+                     &RequestTask::onResolverStart);
+    curl_easy_setopt(easy_, CURLOPT_RESOLVER_START_DATA, this);
+#endif
   }
 
   // Per-request overrides. `-1` means "inherit", which is why these go through
@@ -927,6 +1110,30 @@ int RequestTask::onProgress(void* self, curl_off_t dlTotal, curl_off_t dlNow,
                        ulTotal > 0 ? static_cast<int64_t>(ulTotal) : -1);
   }
   return 0;
+}
+
+curl_socket_t RequestTask::onOpenSocket(void* clientp, curlsocktype purpose,
+                                        struct curl_sockaddr* address) {
+  using namespace requestdetail;  // NOLINT(build/namespaces)
+  auto* task = static_cast<RequestTask*>(clientp);
+  if (task == nullptr || address == nullptr || purpose != CURLSOCKTYPE_IPCXN) {
+    if (task != nullptr) task->strictSocketBlocked_ = true;
+    return CURL_SOCKET_BAD;
+  }
+  EndpointKey key{};
+  if (!endpointFromSockaddr(&address->addr, &key) ||
+      !task->engine_.isStrictEndpointAllowed(key)) {
+    task->strictSocketBlocked_ = true;
+    return CURL_SOCKET_BAD;
+  }
+  return ::socket(address->family, address->socktype, address->protocol);
+}
+
+int RequestTask::onResolverStart(void* /*resolverState*/, void* /*reserved*/,
+                                 void* clientp) {
+  auto* task = static_cast<RequestTask*>(clientp);
+  if (task != nullptr) task->strictResolverBlocked_ = true;
+  return 1;
 }
 
 // ── Header accumulation ──────────────────────────────────────────────────────
@@ -1547,6 +1754,20 @@ void RequestTask::finish(int curlCode) {
   }
 
   if (curlCode != CURLE_OK) {
+    if (strictSocketBlocked_) {
+      completeWithError(EngineError::make(
+          RawErrorKind::RAWERRORKIND_PROTOCOL_ERROR,
+          "connection target is not in the strict resolved-host allowlist",
+          curlCode));
+      return;
+    }
+    if (strictResolverBlocked_) {
+      completeWithError(EngineError::make(
+          RawErrorKind::RAWERRORKIND_DNS_FAILURE,
+          "pinned resolution expired or missing before connect",
+          curlCode));
+      return;
+    }
     bool proxyInUse = false;
 #if NITRO_HTTP_HAS_PROXY_ERROR
     long proxyCode = 0;
@@ -1593,6 +1814,13 @@ void RequestTask::finish(int curlCode) {
     // `finish` mostly just proves the stream ended on a member boundary. Handled
     // anyway, because losing a tail byte would be silent corruption.
     if (!decodeBuf_.empty()) {
+      if (maxResponseBytes_ > 0) {
+        bodyBytes_ += static_cast<int64_t>(decodeBuf_.size());
+        if (bodyBytes_ > maxResponseBytes_) {
+          failResponseTooLarge(maxResponseBytes_);
+          return;
+        }
+      }
       if (cacheWriter_ && !cacheWriter_->write(decodeBuf_.data(),
                                                decodeBuf_.size())) {
         cacheWriter_.reset();

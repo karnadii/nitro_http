@@ -50,12 +50,12 @@ enum RawMethod { get, head, post, put, delete, patch, options, trace, custom }
 @HybridEnum()
 enum RawHttpVersionPref {
   auto,
-  http10Only,
   http11Only,
   http2,
   http2Only,
   http3,
   http3Only,
+  http10Only,
 }
 
 /// What was actually negotiated.
@@ -98,7 +98,7 @@ enum RawErrorKind {
 }
 
 @HybridEnum()
-enum RawProxyMode { system, none, http, https, socks4, socks5, socks5Hostname }
+enum RawProxyMode { system, none, http, socks4, socks5, socks5Hostname, https }
 
 @HybridEnum()
 enum RawCacheMode { normal, noStore, bypass, onlyIfCached, refresh }
@@ -405,6 +405,17 @@ class RawRequestOptions {
   /// and cancelling N bound transfers is one call instead of N.
   final int cancelTokenId;
 
+  /// When true, forbids falling back to system DNS (`CURLOPT_RESOLVER_START_FUNCTION`)
+  /// and restricts socket opens (`CURLOPT_OPENSOCKETFUNCTION`) to the engine's
+  /// refcounted allowlist of parsed `(ip, port)` endpoints retained by
+  /// in-flight strict requests' `resolvedHosts`.
+  final bool strictResolvedHosts;
+
+  /// Per-request ceiling on decoded response bytes. `-1` inherits the client's
+  /// `maxResponseBytes`, `0` = unlimited, `>0` = byte limit enforced on both
+  /// declared `Content-Length` and decoded bytes.
+  final int maxResponseBytes;
+
   const RawRequestOptions({
     this.connectTimeoutMs = -1,
     this.requestTimeoutMs = -1,
@@ -418,6 +429,8 @@ class RawRequestOptions {
     this.pinnedSpkiOverride = '',
     this.resolvedHosts = const <String>[],
     this.cancelTokenId = 0,
+    this.strictResolvedHosts = false,
+    this.maxResponseBytes = -1,
   });
 }
 

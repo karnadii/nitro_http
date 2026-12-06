@@ -235,6 +235,10 @@ class RequestTask {
   static size_t onRead(char* buf, size_t size, size_t n, void* self);
   static int onProgress(void* self, curl_off_t dlTotal, curl_off_t dlNow,
                         curl_off_t ulTotal, curl_off_t ulNow);
+  static curl_socket_t onOpenSocket(void* clientp, curlsocktype purpose,
+                                    struct curl_sockaddr* address);
+  static int onResolverStart(void* resolverState, void* reserved,
+                             void* clientp);
 
   size_t handleHeader(const char* data, size_t len);
   size_t handleWrite(const char* data, size_t len);
@@ -397,6 +401,10 @@ class RequestTask {
   /// only the registry's reference and can never dangle this one. Null when the
   /// request carries no token, which is the common case.
   std::shared_ptr<CancelState> token_;
+  bool strictResolvedHosts_ = false;
+  std::vector<EndpointKey> retainedStrictEndpoints_;
+  bool strictResolverBlocked_ = false;
+  bool strictSocketBlocked_ = false;
   bool completed_ = false;
   double startedAtMs_ = 0;
 

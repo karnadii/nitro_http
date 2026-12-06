@@ -387,12 +387,51 @@ bool backendResolvesAppleTrust() {
 std::once_flag g_warnVerifyDisabled;
 std::once_flag g_warnTrustNone;
 std::once_flag g_warnNoBlobSupport;
+std::once_flag g_warnProxyCaBlob;
 std::once_flag g_warnEmptyBundle;
 std::once_flag g_warnAppleKeychainUnavailable;
 #if NITRO_HTTP_SCANS_TRUST_FILES
 std::once_flag g_warnNoPlatformRoots;
 #endif
 std::once_flag g_warnNoTls;
+
+void installProxyCaBlobOrWarn(CURL* easy, const std::string& pem,
+                              bool ownedByProcess) {
+  if (!pem.empty() && !setProxyCaBundleBlob(easy, pem, ownedByProcess)) {
+    warnOnce(g_warnProxyCaBlob,
+             "nitro_http: could not install proxy CA bundle; falling back to "
+             "curl's default proxy trust store");
+  }
+}
+
+void applyDefaultProxyRoots(CURL* easy, const std::string& platformRoots,
+                            const std::string& bundledRoots,
+                            bool usesApplePlatformVerify) {
+#if defined(_WIN32)
+  (void)platformRoots;
+  (void)usesApplePlatformVerify;
+#ifdef CURLSSLOPT_NATIVE_CA
+  (void)bundledRoots;
+  curl_easy_setopt(easy, CURLOPT_PROXY_SSL_OPTIONS,
+                   static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#else
+  installProxyCaBlobOrWarn(easy, bundledRoots, true);
+#endif
+#elif defined(__ANDROID__) || defined(__linux__)
+  (void)usesApplePlatformVerify;
+  const std::string& roots = platformRoots.empty() ? bundledRoots : platformRoots;
+  installProxyCaBlobOrWarn(easy, roots, true);
+#elif defined(__APPLE__)
+  (void)platformRoots;
+  if (!usesApplePlatformVerify) {
+    installProxyCaBlobOrWarn(easy, bundledRoots, true);
+  }
+#else
+  (void)platformRoots;
+  (void)usesApplePlatformVerify;
+  installProxyCaBlobOrWarn(easy, bundledRoots, true);
+#endif
+}
 
 }  // namespace
 }  // namespace certdetail
@@ -598,7 +637,7 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
             "store");
       }
       if (hasHttpsProxy) {
-        setProxyCaBundleBlob(easy, bundledRootsPem(), true);
+        installProxyCaBlobOrWarn(easy, bundledRootsPem(), true);
       }
 #endif
 #elif defined(__ANDROID__) || defined(__linux__)
@@ -625,7 +664,7 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                    "falling back to its compiled-in trust store");
         }
         if (hasHttpsProxy) {
-          setProxyCaBundleBlob(easy, roots, true);
+          installProxyCaBlobOrWarn(easy, roots, true);
         }
       }
 #elif defined(__APPLE__)
@@ -653,7 +692,7 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                      "PEM if you need them.");
           }
           if (hasHttpsProxy) {
-            setProxyCaBundleBlob(easy, roots, true);
+            installProxyCaBlobOrWarn(easy, roots, true);
           }
         }
       }
@@ -666,7 +705,7 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                  "falling back to its compiled-in trust store");
       }
       if (hasHttpsProxy) {
-        setProxyCaBundleBlob(easy, bundledRootsPem(), true);
+        installProxyCaBlobOrWarn(easy, bundledRootsPem(), true);
       }
 #endif
       break;
@@ -689,7 +728,7 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
                    "compiled-in CA bundle cannot be installed");
         }
         if (hasHttpsProxy) {
-          setProxyCaBundleBlob(easy, roots, true);
+          installProxyCaBlobOrWarn(easy, roots, true);
         }
       }
       break;
@@ -713,11 +752,9 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
             "this libcurl predates CURLOPT_CAINFO_BLOB, so a custom PEM trust "
             "store cannot be installed");
       }
-      if (hasHttpsProxy && !setProxyCaBundleBlob(easy, customPem, borrowed)) {
-        return EngineError::make(
-            RawErrorKind::RAWERRORKIND_BAD_REQUEST,
-            "this libcurl predates CURLOPT_PROXY_CAINFO_BLOB, so a custom PEM "
-            "trust store cannot be installed for an HTTPS proxy");
+      if (hasHttpsProxy) {
+        applyDefaultProxyRoots(easy, platformRootsPem(), bundledRootsPem(),
+                               usesPlatformVerifyCallback());
       }
       break;
     }
@@ -737,8 +774,11 @@ EngineError CertStore::apply(CURL* easy, const RawTlsConfig& tls,
             "really want to skip verification");
       }
       curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 0L);
+      // Origin pins only authenticate the origin server, never an HTTPS proxy,
+      // so the proxy keeps normal CA trust unless verifyCertificates is false.
       if (hasHttpsProxy) {
-        curl_easy_setopt(easy, CURLOPT_PROXY_SSL_VERIFYPEER, 0L);
+        applyDefaultProxyRoots(easy, platformRootsPem(), bundledRootsPem(),
+                               usesPlatformVerifyCallback());
       }
       warnOnce(g_warnTrustNone,
                "nitro_http: rootCaSource is 'none', so the SPKI pin is the only "
